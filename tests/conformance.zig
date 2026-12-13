@@ -465,7 +465,8 @@ test "the runner skips an argument usize cannot hold and runs the rest" {
     var report = try run(testing.allocator, json);
     defer report.deinit();
     try testing.expect(report.results[0].outcome == .skipped);
-    try testing.expect(report.results[1].outcome == .passed);
+    // 9007199254740991 fits only in a 64-bit usize; on 32 bits the case skips.
+    if (@bitSizeOf(usize) == 64) try testing.expect(report.results[1].outcome == .passed);
 }
 
 test "the runner reads numbers above i64 as u64 or wider" {

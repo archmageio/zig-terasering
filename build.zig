@@ -1,10 +1,10 @@
 const std = @import("std");
 
 // Zig 0.17.1 parses `minimum_zig_version` in build.zig.zon but does not
-// enforce it, so the build checks the compiler itself: 0.17.x, patch 1 or later.
+// enforce it, so the build checks the compiler itself: 0.17.x, patch 1 or later, no pre-release builds.
 comptime {
     const v = @import("builtin").zig_version;
-    if (v.major != 0 or v.minor != 17 or v.patch < 1) {
+    if (v.major != 0 or v.minor != 17 or v.patch < 1 or v.pre != null) {
         @compileError("terasering requires Zig 0.17.1 (0.17.x, patch 1 or later)");
     }
 }

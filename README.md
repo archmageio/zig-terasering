@@ -15,7 +15,7 @@ This is the Zig port of the Terasering specification (SPEC v0.1, revision 1), th
 
 ## Requirements
 
-Zig **0.17.1**. `build.zig.zon` declares `minimum_zig_version = "0.17.1"`, but Zig 0.17.1 does not enforce that field, so `build.zig` checks the compiler itself and stops with a compile error on anything other than 0.17.x with patch 1 or later. Zig is pre-1.0 and its standard library changes between minor releases, so other versions are not supported. No dependencies outside the Zig standard library.
+Zig **0.17.1**. `build.zig.zon` declares `minimum_zig_version = "0.17.1"`, but Zig 0.17.1 does not enforce that field, so `build.zig` checks the compiler itself and stops with a compile error on anything other than a 0.17.x release with patch 1 or later (pre-release builds included). Zig is pre-1.0 and its standard library changes between minor releases, so other versions are not supported. No dependencies outside the Zig standard library.
 
 ## Installation
 
@@ -50,7 +50,7 @@ The repository is private. `zig fetch` cannot read a private GitHub repository (
    exe.root_module.addImport("terasering", terasering.module("terasering"));
    ```
 
-To upgrade, check out or copy a newer tag into the same folder. Checked with a consumer project on Zig 0.17.1 (plain copy and path dependency).
+To upgrade, check out or copy a newer tag into the same folder. Checked with a consumer project on Apple M1 with Zig 0.17.1 (plain copy, git submodule, and path dependency).
 
 ## Examples
 
