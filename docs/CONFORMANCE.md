@@ -27,7 +27,7 @@ The files in [tests/vectors/](../tests/vectors/) and [tests/proposed-vectors/](.
 | `proposed-vectors/arena-additions.json` | `8fdf650393fcff45400e7dabead5c8b33616438982830bdde33c4bd845fd3364` |
 | `proposed-vectors/pool-additions.json` | `6a4497b021a9dd79806f943f9d04e6664f3d5a132bb8676b0eae3c9c82e1389c` |
 
-Numbers are parsed into `std.json.Value`, which keeps every integer up to 9007199254740991 exactly as `i64`. Each argument is then converted to the port's argument type (`usize` for capacity, size and align; `u32` for handle index and generation) with `std.math.cast`. When that conversion fails, the whole case is skipped before its first op runs.
+Numbers are parsed into `std.json.Value` and read as `i128`, which holds every `u64`: `std.json` gives an `i64` when the number fits and a number string when it does not, and the runner parses the string. Each argument, and each handle in an `expect`, is then converted to the port's type (`usize` for capacity, size and align; `u32` for handle index and generation) with `std.math.cast`. When a conversion fails, the whole case is skipped before its first op runs. Tests in `tests/conformance.zig` check both rules with 18446744073709551615 and with a handle index of 4294967296.
 
 ## Results: vectors/ (the conformance set)
 
@@ -50,7 +50,7 @@ SPEC section 7.1 allows a port to skip a case whose values its argument type can
 
 The test `tests/conformance.zig` fails if a case is skipped that is not in this list, or if a case in this list is not skipped.
 
-Cases that need values above 32 bits run and pass on this 64-bit target: arena sizes 4294967296 and 9007199254740991 (`Full`), pool capacity 4294967296 (`InvalidArgument`, before any memory is requested), and handle index and generation 4294967295. On a target with a 32-bit `usize` these would be skipped by the same conversion rule; that has not been run.
+Cases that need values above 32 bits run and pass on this 64-bit target: arena sizes 4294967296 and 9007199254740991 (`Full`), pool capacity 4294967296 (`InvalidArgument`, before any memory is requested), and handle index and generation 4294967295. On a target with a 32-bit `usize`, the arena sizes and the pool capacity would be skipped by the same conversion rule; the handle values would still run, because handle fields are `u32` on every target. No 32-bit target has been run.
 
 ## Results: proposed-vectors/ (reported separately)
 
@@ -75,7 +75,7 @@ Two checks show that a pass means the vectors were run:
 | Item | How it is met | Where |
 | :-- | :-- | :-- |
 | 2. Non-guarantees documented | README, section "Non-guarantees": zeroing, destruction, use after `reset`, thread safety, plus port-specific limits | [README.md](../README.md) |
-| 3. Guarantee 5.1 | A counting allocator wraps `std.testing.allocator` and counts calls to `alloc`, `resize`, `remap` and `free`. One arena and one pool run every hot-path operation (`alloc`, `used`, `reset`, `allocate`, `set`, `get`, `count`, `free`, pool `reset`) 1 time and 100000 times. Measured: both runs make 2 `alloc` calls, 0 `resize`, 0 `remap`, 2 `free`. A checksum of the returned values equals its closed form (66n + n(n - 1)) for both runs, and every operation is called with `try`, so no error path ran | `tests/spec_checks.zig` |
+| 3. Guarantee 5.1 | A counting allocator wraps `std.testing.allocator` and counts calls to `alloc`, `resize`, `remap` and `free`. One arena and one pool run every hot-path operation (`alloc`, `used`, `reset`, `allocate`, `set`, `get`, `count`, `free`, pool `reset`) 1 time and 100000 times. Measured: both runs make 2 `alloc` calls, 0 `resize`, 0 `remap`, 2 `free`. A checksum of the returned values equals its closed form (66n + n(n - 1)) for both runs, and every operation that can fail is called with `try`, so no error path ran | `tests/spec_checks.zig` |
 | 3. Guarantee 5.1, by signature | A compile-time test checks that no parameter of `alloc`, `reset`, `used`, `capacity`, `allocate`, `free`, `get`, `set`, `count` or `deinit` is a `std.mem.Allocator`. Only `create` takes one | `tests/spec_checks.zig` |
 | 3. Guarantee 5.2 | Zig has no reference counting and no garbage collector, so there is nothing to count | |
 | 4. Generation wrap | A test-only function, `Pool(T).setGenerationForTest`, sets a slot's generation. Tests check the wrap from 4294967295 to 0 on `free` and on `reset`, and show the documented limit: after the wrap an old handle names the new value. The function is a compile error outside test builds | `tests/spec_checks.zig` |
@@ -90,11 +90,11 @@ A test with an injected bug (double `deinit` returning silently) made the `doubl
 
 ## Leak checks
 
-Every test uses `std.testing.allocator`, directly or through a wrapper, and fails on a leak or a double free. Creation failure paths are covered with `std.testing.checkAllAllocationFailures` and `std.testing.failing_allocator`.
+Every test that allocates uses `std.testing.allocator`, directly or through a wrapper, and fails on a leak or a double free. Some tests allocate nothing (for example the overflow test of `bump` and the compile-time signature test). The panic programs use the allocator of `std.process.Init` and are checked only for their panic. Creation failure paths are covered with `std.testing.checkAllAllocationFailures` and `std.testing.failing_allocator`.
 
 | Mode | Unit tests (`src/`) | Conformance | SPEC checks | Examples | Panic runs |
 | :-- | --: | --: | --: | --: | --: |
-| Debug | 39 pass | 6 pass | 5 pass | 4 pass | 4 of 4 |
-| ReleaseSafe | 39 pass | 6 pass | 5 pass | 4 pass | 4 of 4 |
+| Debug | 39 pass | 8 pass | 5 pass | 4 pass | 4 of 4 |
+| ReleaseSafe | 39 pass | 8 pass | 5 pass | 4 pass | 4 of 4 |
 
-Total: 54 tests and 4 panic runs per mode, no leaks reported.
+Total: 56 tests and 4 panic runs per mode, no leaks reported.

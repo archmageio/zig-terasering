@@ -11,7 +11,7 @@ Two allocators for hot paths, with a fixed capacity chosen at creation:
 - **`Arena`**: a bump allocator over one block. `alloc` moves a cursor and returns an offset. `reset` drops everything at once.
 - **`Pool(T)`**: a fixed array of typed slots with a free list. Every slot carries a generation, so a handle to a freed value is reported as `error.Stale` instead of reading whatever now lives in the slot.
 
-This is the Zig port of the Terasering specification (SPEC v0.1, revision 1). It behaves the same as the Swift port ([North-Zen/swift-terasering](https://github.com/North-Zen/swift-terasering)), and both pass the same conformance vectors. See [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
+This is the Zig port of the Terasering specification (SPEC v0.1, revision 1), the same specification the Swift port ([North-Zen/swift-terasering](https://github.com/North-Zen/swift-terasering)) implements. It runs the same conformance vectors: every case passes except three cases with negative arguments, which `usize` cannot represent and which SPEC section 7.1 allows a port to skip. The two ports have not been compared against each other directly. See [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
 
 ## Requirements
 
@@ -112,7 +112,7 @@ Only `create` takes a `std.mem.Allocator`. The other operations have no allocato
 
 ## Guarantees
 
-1. **No allocation after creation.** Only `create` and `deinit` touch the allocator. Measured with a counting allocator: 100000 iterations of every hot-path operation make the same allocator calls as 1 iteration (2 allocations and 2 frees in total, for one arena and one pool). See [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
+1. **No allocation after creation.** Only `create` and `deinit` touch the allocator. Measured with a counting allocator (Apple M1, Zig 0.17.1, Debug and ReleaseSafe): 100000 iterations of every hot-path operation make the same allocator calls as 1 iteration (2 allocations and 2 frees in total, for one arena and one pool). See [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
 2. **No reference counting or garbage collection.** Zig has neither.
 3. **Deterministic cleanup.** The block is freed by `deinit`, which you call through `defer` right after `create`.
 4. **Defined failure.** Every SPEC failure is a Zig error. A second `deinit`, or any use of an arena or pool after `deinit`, is a `@panic` with a message that starts with `terasering:`. `@panic` is not a safety check, so this holds in every build mode, including ReleaseFast.
@@ -123,7 +123,7 @@ The library does **not** provide:
 
 - **Zeroing or initialization of memory.** Arena memory and the values of free pool slots are undefined. Write before you read.
 - **Destruction of elements.** Pool elements are trivial values and nothing runs when they are freed or reset.
-- **Protection against use of an arena offset or slice after `reset`.** Offsets from `alloc` and slices from `bytes` or `allocator()` stay usable as numbers and pointers after `reset` and then name memory that may be handed out again. This is not detected. (Passing such a slice back to `free` or `resize` of `allocator()` panics, because it lies outside the used part of the block, but reading or writing it does not.)
+- **Protection against use of an arena offset or slice after `reset`.** Offsets from `alloc` and slices from `bytes` or `allocator()` stay usable as numbers and pointers after `reset` and then name memory that may be handed out again. This is not detected. (Passing such a slice back to `free` or `resize` of `allocator()` panics only while the slice still lies beyond the cursor. Once new allocations have moved the cursor past it, the call is accepted and can even move the cursor. Reading or writing the slice is never detected.)
 - **Thread safety.** An arena or pool has one owner. Sharing one across threads needs external synchronization.
 
 Limits specific to this port:
@@ -142,7 +142,7 @@ Zig already has allocators, so check these first:
 
 - **`std.heap.FixedBufferAllocator`** is enough when you need a bump allocator over a buffer you own and do not need SPEC error names, offsets, or the same behavior as other Terasering ports. It also reclaims the last allocation on `free` and has `reset`.
 - **`std.heap.ArenaAllocator`** is enough for "free everything at once" when the total size is not bounded up front. It grows; `Arena` never does.
-- **`std.heap.MemoryPool(T)`** is enough when you hold pointers to pooled items and never keep one past `destroy`. It returns `*T` and does not detect a stale pointer. With `.growable = false` and `initCapacity` it has a fixed capacity.
+- **`std.heap.MemoryPool(T)`** is enough when you hold pointers to pooled items and never keep one past `destroy`. It returns `*T` and does not detect a stale pointer. For a fixed capacity, use `std.heap.memory_pool.Extra(T, .{ .growable = false })` with `initCapacity`; `MemoryPool(T)` itself always grows.
 
 Use `Pool(T)` when a reference to an object can outlive the object (sessions, jobs, connections, entities) and a stale reference must be reported as an error instead of reading reused memory. Use `Arena` when you want fixed capacity with SPEC behavior that matches the other ports.
 
@@ -155,7 +155,7 @@ zig build conformance                   # prints the per-case vector report
 zig build fmt                           # format check
 ```
 
-All tests use `std.testing.allocator`, which fails a test on any leak or double free.
+Every test that allocates uses `std.testing.allocator` (directly or through a wrapper), which fails the test on any leak or double free. The panic programs in `tests/panic/` use the allocator of `std.process.Init` and are checked only for their panic.
 
 ## License
 
