@@ -25,14 +25,17 @@ pub fn build(b: *std.Build) void {
     }) });
     test_step.dependOn(&b.addRunArtifact(conformance_tests).step);
 
-    // SPEC 7.4 wrap test and SPEC 5.1 allocation count check.
-    const spec_tests = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("tests/spec_checks.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = imports,
-    }) });
-    test_step.dependOn(&b.addRunArtifact(spec_tests).step);
+    // spec_checks: SPEC 7.4 wrap test and SPEC 5.1 allocation count check.
+    // examples: the code shown in README.md.
+    for ([_][]const u8{ "tests/spec_checks.zig", "tests/examples.zig" }) |path| {
+        const t = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path(path),
+            .target = target,
+            .optimize = optimize,
+            .imports = imports,
+        }) });
+        test_step.dependOn(&b.addRunArtifact(t).step);
+    }
 
     // SPEC 3.5 and 4.6: each program must end in a panic with this message.
     const panic_cases = [_]struct { name: []const u8, message: []const u8 }{

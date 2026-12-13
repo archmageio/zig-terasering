@@ -1,5 +1,156 @@
 # Terasering for Zig
 
-A bump arena and a typed pool with generational handles. Zig port of the Terasering specification (v0.1, revision 1).
+Two allocators for hot paths, with a fixed capacity chosen at creation:
 
-Status: in development. Requires Zig 0.17.1.
+- **`Arena`**: a bump allocator over one block. `alloc` moves a cursor and returns an offset. `reset` drops everything at once.
+- **`Pool(T)`**: a fixed array of typed slots with a free list. Every slot carries a generation, so a handle to a freed value is reported as `error.Stale` instead of reading whatever now lives in the slot.
+
+This is the Zig port of the Terasering specification (SPEC v0.1, revision 1). It behaves the same as the Swift port ([North-Zen/swift-terasering](https://github.com/North-Zen/swift-terasering)), and both pass the same conformance vectors. See [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
+
+## Requirements
+
+Zig **0.17.1**, pinned with `minimum_zig_version` in `build.zig.zon`. Zig is pre-1.0 and its standard library changes between minor releases, so other versions are not supported. No dependencies outside the Zig standard library.
+
+## Installation
+
+```sh
+zig fetch --save git+https://github.com/North-Zen/zig-terasering#v0.1.0
+```
+
+The repository is private for now. `zig fetch` does not use your git credentials, so while it stays private, clone it and fetch the local copy instead:
+
+```sh
+git clone --branch v0.1.0 git@github.com:North-Zen/zig-terasering.git ../zig-terasering
+zig fetch --save=terasering ../zig-terasering
+```
+
+Then in `build.zig`:
+
+```zig
+const terasering = b.dependency("terasering", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("terasering", terasering.module("terasering"));
+```
+
+## Examples
+
+These examples are compiled and run as tests in [tests/examples.zig](tests/examples.zig). There, `gpa` is `std.testing.allocator` and the request loop runs over a fixed range.
+
+### Arena
+
+```zig
+var arena: terasering.Arena = try .create(gpa, 64 * 1024);
+defer arena.deinit();
+
+const offset = try arena.alloc(16, 8); // offset 0
+const header = arena.bytes(offset, 16);
+@memset(header, 0); // memory is not zeroed for you
+
+arena.reset(); // every offset from before is now invalid
+```
+
+### Pool
+
+```zig
+const Session = struct { user_id: u64, expires_at: i64 };
+var sessions: terasering.Pool(Session) = try .create(gpa, 1024);
+defer sessions.deinit();
+
+const h = try sessions.allocate(.{ .user_id = 7, .expires_at = 1_700_000_000 });
+const s = try sessions.get(h); // a copy, not a pointer
+
+try sessions.free(h);
+const again = sessions.get(h); // error.Stale, not a use after free
+```
+
+### Arena as `std.mem.Allocator`
+
+```zig
+var arena: terasering.Arena = try .create(gpa, 64 * 1024);
+defer arena.deinit();
+
+while (nextRequest()) |request| {
+    defer arena.reset(); // everything this request allocated is released here
+    const a = arena.allocator();
+    var list: std.ArrayList(u32) = .empty;
+    try list.append(a, request.id);
+    const text = try std.fmt.allocPrint(a, "request {d}", .{request.id});
+    // ...
+}
+```
+
+`allocator()` is a convenience layer outside the SPEC. `free` reclaims memory only when it is the last allocation, `resize` grows only the last allocation in place, `remap` never moves memory, and an alignment above 16 fails as `error.OutOfMemory`.
+
+## API
+
+| SPEC | Zig | Errors |
+| :-- | :-- | :-- |
+| arena `create(capacity)` | `Arena.create(gpa, capacity_bytes: usize)` | `InvalidArgument`, `OutOfMemory` |
+| `alloc(size, align)` | `arena.alloc(size: usize, alignment: usize) usize` | `InvalidArgument`, `Full` |
+| `reset()` | `arena.reset()` | none |
+| `used()`, `capacity()` | `arena.used()`, `arena.capacity()` | none |
+| release | `arena.deinit()` | none (panics if called twice) |
+| pool `create(capacity)` | `Pool(T).create(gpa, slot_count: usize)` | `InvalidArgument`, `OutOfMemory` |
+| `allocate(value)` | `pool.allocate(value: T) Handle` | `Full` |
+| `free(handle)` | `pool.free(handle)` | `InvalidHandle`, `Stale` |
+| `get(handle)` | `pool.get(handle) T` | `InvalidHandle`, `Stale` |
+| `set(handle, value)` | `pool.set(handle, value)` | `InvalidHandle`, `Stale` |
+| `count()`, `capacity()` | `pool.count()`, `pool.capacity()` | none |
+| `reset()` | `pool.reset()` | none |
+| release | `pool.deinit()` | none (panics if called twice) |
+
+Each function returns its own small error set, so a `switch` on the error is exhaustive. `terasering.Error` is the union of all five SPEC error names. `Handle` is `struct { index: u32, generation: u32 }`.
+
+Only `create` takes a `std.mem.Allocator`. The other operations have no allocator to call, so they cannot allocate (SPEC 5.1). A test checks this at compile time from the function signatures.
+
+`Pool(T)` accepts only trivial element types: integers, floats, `bool`, enums, `void`, error sets, and arrays, vectors, optionals, error unions, structs and unions made of those. A type that contains a pointer or slice is a compile error.
+
+## Guarantees
+
+1. **No allocation after creation.** Only `create` and `deinit` touch the allocator. Measured with a counting allocator: 100000 iterations of every hot-path operation make the same allocator calls as 1 iteration (2 allocations and 2 frees in total, for one arena and one pool). See [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
+2. **No reference counting or garbage collection.** Zig has neither.
+3. **Deterministic cleanup.** The block is freed by `deinit`, which you call through `defer` right after `create`.
+4. **Defined failure.** Every SPEC failure is a Zig error. A second `deinit`, or any use of an arena or pool after `deinit`, is a `@panic` with a message that starts with `terasering:`. `@panic` is not a safety check, so this holds in every build mode, including ReleaseFast.
+
+## Non-guarantees
+
+The library does **not** provide:
+
+- **Zeroing or initialization of memory.** Arena memory and the values of free pool slots are undefined. Write before you read.
+- **Destruction of elements.** Pool elements are trivial values and nothing runs when they are freed or reset.
+- **Protection against use of an arena offset or slice after `reset`.** Offsets from `alloc` and slices from `bytes` or `allocator()` stay usable as numbers and pointers after `reset` and then name memory that may be handed out again. This is not detected. (Passing such a slice back to `free` or `resize` of `allocator()` panics, because it lies outside the used part of the block, but reading or writing it does not.)
+- **Thread safety.** An arena or pool has one owner. Sharing one across threads needs external synchronization.
+
+Limits specific to this port:
+
+- **Release is a runtime check, not a compile-time one.** Zig has no destructors and no move-only types. A missing `defer x.deinit()` is a leak that `std.testing.allocator` reports in tests, not a compile error.
+- **Copies of the owner are not tracked.** `Arena` and `Pool(T)` are plain structs. If you copy one and call `deinit` on both copies, the second call is not detected by Terasering (the allocator may still detect the double free). Pass owners by pointer.
+- **Handles are not tied to a pool.** A `Handle` from one pool, used on another pool, is checked only against that other pool's slots.
+
+## Generation wrap limit
+
+Generations are 32-bit and wrap from 4294967295 to 0. A handle never names a value other than the one it was issued for, **except** after its slot has been freed 4294967296 times: then an old handle matches again. A test in [tests/spec_checks.zig](tests/spec_checks.zig) demonstrates both the wrap and this limit.
+
+## When the standard library is enough
+
+Zig already has allocators, so check these first:
+
+- **`std.heap.FixedBufferAllocator`** is enough when you need a bump allocator over a buffer you own and do not need SPEC error names, offsets, or the same behavior as other Terasering ports. It also reclaims the last allocation on `free` and has `reset`.
+- **`std.heap.ArenaAllocator`** is enough for "free everything at once" when the total size is not bounded up front. It grows; `Arena` never does.
+- **`std.heap.MemoryPool(T)`** is enough when you hold pointers to pooled items and never keep one past `destroy`. It returns `*T` and does not detect a stale pointer. With `.growable = false` and `initCapacity` it has a fixed capacity.
+
+Use `Pool(T)` when a reference to an object can outlive the object (sessions, jobs, connections, entities) and a stale reference must be reported as an error instead of reading reused memory. Use `Arena` when you want fixed capacity with SPEC behavior that matches the other ports.
+
+## Testing
+
+```sh
+zig build test                          # Debug
+zig build test -Doptimize=ReleaseSafe
+zig build conformance                   # prints the per-case vector report
+zig build fmt                           # format check
+```
+
+All tests use `std.testing.allocator`, which fails a test on any leak or double free.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
