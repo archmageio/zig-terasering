@@ -120,9 +120,10 @@ pub const Arena = struct {
         return @ptrCast(@alignCast(ctx));
     }
 
-    /// Offset of `memory` in the block. Panics when `memory` is not inside
-    /// the used part of the block: it was not obtained from this arena, or
-    /// the arena was reset after it was obtained.
+    /// Offset of `memory` in the block. Panics when `memory` does not lie
+    /// inside the used part of the block. This catches a slice from another
+    /// allocator, and a slice from before a `reset` only while the cursor has
+    /// not moved past it again. It does not detect every stale slice.
     fn offsetOf(self: *const Arena, memory: []u8) usize {
         const block = self.live();
         const start = @intFromPtr(memory.ptr) -% @intFromPtr(block.ptr);

@@ -163,7 +163,7 @@ fn checkExpect(ctx: *Ctx, op_index: usize, op: ObjectMap, actual: Actual) CaseEr
     }
     if (expect.get("offset")) |v| {
         const want = try intOf(ctx, v, "expect.offset");
-        if (actual == .offset and want >= 0 and actual.offset == @as(u64, @intCast(want))) return;
+        if (actual == .offset and actual.offset == want) return;
         return ctx.fail("op {d}: expected offset {d}, got {f}", .{ op_index, want, fmtActual(actual) });
     }
     if (expect.get("value")) |v| {
@@ -193,14 +193,19 @@ fn formatActual(actual: Actual, w: *std.Io.Writer) std.Io.Writer.Error!void {
     }
 }
 
-fn intOf(ctx: *Ctx, v: Value, what: []const u8) error{CaseFailed}!i64 {
+/// Every vector number as an `i128`, wide enough for any `u64`. `std.json`
+/// gives `.integer` (i64) when the number fits and `.number_string` when it
+/// does not.
+fn intOf(ctx: *Ctx, v: Value, what: []const u8) error{CaseFailed}!i128 {
     return switch (v) {
         .integer => |i| i,
+        .number_string => |s| std.fmt.parseInt(i128, s, 10) catch
+            ctx.fail("{s} = {s} is not an integer that fits in i128", .{ what, s }),
         else => ctx.fail("{s} is not an integer", .{what}),
     };
 }
 
-fn intField(ctx: *Ctx, obj: ObjectMap, field: []const u8) error{CaseFailed}!i64 {
+fn intField(ctx: *Ctx, obj: ObjectMap, field: []const u8) error{CaseFailed}!i128 {
     const v = obj.get(field) orelse return ctx.fail("missing field {s}", .{field});
     return intOf(ctx, v, field);
 }
@@ -266,6 +271,11 @@ fn prescan(ctx: *Ctx, case: ObjectMap, ops: []const Value) CaseError!void {
         }
         if (op.get("handle")) |h| {
             if (h == .object) _ = try literalHandle(ctx, h);
+        }
+        if (op.get("expect")) |e| {
+            if (e == .object) {
+                if (e.object.get("handle")) |h| _ = try literalHandle(ctx, h);
+            }
         }
     }
     _ = case;
@@ -454,4 +464,34 @@ test "the runner skips an argument usize cannot hold and runs the rest" {
     defer report.deinit();
     try testing.expect(report.results[0].outcome == .skipped);
     try testing.expect(report.results[1].outcome == .passed);
+}
+
+test "the runner reads numbers above i64 as u64 or wider" {
+    // 18446744073709551615 does not fit in i64, so std.json gives a
+    // number_string. It fits in a 64-bit usize: the case runs.
+    const json =
+        \\{"suite": "arena", "cases": [
+        \\  {"name": "u64 max", "capacity": 8, "ops": [
+        \\    {"op": "alloc", "size": 18446744073709551615, "align": 1, "expect": {"error": "Full"}}]},
+        \\  {"name": "above u64", "capacity": 8, "ops": [
+        \\    {"op": "alloc", "size": 18446744073709551616, "align": 1, "expect": {"error": "Full"}}]}
+        \\]}
+    ;
+    var report = try run(testing.allocator, json);
+    defer report.deinit();
+    if (@bitSizeOf(usize) == 64) try testing.expect(report.results[0].outcome == .passed);
+    try testing.expect(report.results[1].outcome == .skipped);
+}
+
+test "a handle in expect that u32 cannot hold skips the case before any op runs" {
+    const json =
+        \\{"suite": "pool", "cases": [
+        \\  {"name": "big expected handle", "capacity": 1, "ops": [
+        \\    {"op": "count", "expect": {"value": 0}},
+        \\    {"op": "allocate", "value": 1, "expect": {"handle": {"index": 4294967296, "generation": 0}}}]}
+        \\]}
+    ;
+    var report = try run(testing.allocator, json);
+    defer report.deinit();
+    try testing.expect(report.results[0].outcome == .skipped);
 }

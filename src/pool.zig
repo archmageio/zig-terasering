@@ -172,6 +172,7 @@ pub fn Pool(comptime T: type) type {
         pub fn setGenerationForTest(self: *Self, index: u32, generation: u32) void {
             if (!builtin.is_test) @compileError("setGenerationForTest is only available in tests");
             self.assertLive();
+            if (index >= self.slots.len) @panic("terasering: setGenerationForTest index out of range");
             self.slots[index].generation = generation;
         }
 
@@ -200,8 +201,10 @@ pub fn Pool(comptime T: type) type {
         /// A size that does not fit in `usize` is `OutOfMemory`.
         fn blockLayout(slot_count: usize) error{OutOfMemory}!Layout {
             const slot_bytes = std.math.mul(usize, slot_count, @sizeOf(Slot)) catch return error.OutOfMemory;
-            const free_offset = std.mem.alignForward(usize, slot_bytes, @alignOf(u32));
-            if (free_offset < slot_bytes) return error.OutOfMemory;
+            // `Slot` holds a `u32`, so its size is a multiple of `@alignOf(u32)`
+            // and the free stack starts right after the slots.
+            comptime std.debug.assert(@sizeOf(Slot) % @alignOf(u32) == 0);
+            const free_offset = slot_bytes;
             const free_bytes = std.math.mul(usize, slot_count, @sizeOf(u32)) catch return error.OutOfMemory;
             const total = std.math.add(usize, free_offset, free_bytes) catch return error.OutOfMemory;
             return .{ .free_offset = free_offset, .total = total };
@@ -272,7 +275,13 @@ test "4.2 slot state: every slot starts unoccupied with generation 0" {
     var pool: IntPool = try .create(testing.allocator, 4);
     defer pool.deinit();
     for (0..4) |i| {
+        // Unoccupied: even the right generation is Stale.
         try testing.expectError(error.Stale, pool.get(.{ .index = @intCast(i), .generation = 0 }));
+    }
+    try testing.expectEqual(0, pool.count());
+    for (0..4) |i| {
+        // Generation 0: the first handle of every slot carries it.
+        try testing.expectEqual(Handle{ .index = @intCast(i), .generation = 0 }, try pool.allocate(0));
     }
 }
 

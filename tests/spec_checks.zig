@@ -165,16 +165,28 @@ fn takesNoAllocator(comptime f: anytype) bool {
     return true;
 }
 
-test "5.1: only create takes an allocator (checked at compile time)" {
-    const P = terasering.Pool(u64);
-    comptime {
-        std.debug.assert(!takesNoAllocator(Arena.create));
-        std.debug.assert(!takesNoAllocator(P.create));
-        for (.{ Arena.alloc, Arena.reset, Arena.used, Arena.capacity, Arena.deinit }) |f| {
-            std.debug.assert(takesNoAllocator(f));
+/// Checks every public function of `T`: `create` takes an allocator, no
+/// other function does. Returns how many functions were checked.
+fn checkOnlyCreateTakesAllocator(comptime T: type) usize {
+    var checked: usize = 0;
+    for (@typeInfo(T).@"struct".decl_names) |name| {
+        if (@typeInfo(@TypeOf(@field(T, name))) != .@"fn") continue;
+        const is_create = std.mem.eql(u8, name, "create");
+        if (takesNoAllocator(@field(T, name)) == is_create) {
+            @compileError("SPEC 5.1: " ++ @typeName(T) ++ "." ++ name ++ " breaks the allocator rule");
         }
-        for (.{ P.allocate, P.free, P.get, P.set, P.count, P.capacity, P.reset, P.deinit }) |f| {
-            std.debug.assert(takesNoAllocator(f));
-        }
+        checked += 1;
     }
+    return checked;
+}
+
+test "5.1: only create takes an allocator (checked at compile time)" {
+    // Every public function is checked, so a new one cannot slip past.
+    const arena_fns = comptime checkOnlyCreateTakesAllocator(Arena);
+    const pool_fns = comptime checkOnlyCreateTakesAllocator(terasering.Pool(u64));
+    // Arena: create, deinit, alloc, reset, used, capacity, bytes, allocator.
+    try testing.expectEqual(8, arena_fns);
+    // Pool: create, deinit, allocate, free, get, set, count, capacity, reset,
+    // setGenerationForTest.
+    try testing.expectEqual(10, pool_fns);
 }

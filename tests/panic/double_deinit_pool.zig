@@ -1,4 +1,4 @@
-//! Must end in a panic: a second deinit of a Pool (SPEC section 3.5).
+//! Must end in a panic: a second deinit of a Pool (SPEC section 4.6).
 
 const std = @import("std");
 const terasering = @import("terasering");
