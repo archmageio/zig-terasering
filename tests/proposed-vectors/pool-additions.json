@@ -1,0 +1,100 @@
+{
+  "suite": "pool",
+  "cases": [
+    {
+      "name": "negative capacity is rejected at creation",
+      "note": "Skip this case if the port's argument type cannot hold a negative number, and say so in the report (SPEC-NOTES A1).",
+      "capacity": -1,
+      "create_error": "InvalidArgument"
+    },
+    {
+      "name": "capacity above 4294967295 is rejected at creation",
+      "note": "Must be rejected before any memory is requested. Skip in a port whose argument type is 32 bits, and say so.",
+      "capacity": 4294967296,
+      "create_error": "InvalidArgument"
+    },
+    {
+      "name": "a literal handle with the largest index is invalid",
+      "capacity": 3,
+      "ops": [
+        { "op": "allocate", "value": 1, "expect": { "handle": { "index": 0, "generation": 0 } } },
+        { "op": "get", "handle": { "index": 4294967295, "generation": 0 }, "expect": { "error": "InvalidHandle" } },
+        { "op": "set", "handle": { "index": 4294967295, "generation": 0 }, "value": 9, "expect": { "error": "InvalidHandle" } },
+        { "op": "free", "handle": { "index": 4294967295, "generation": 0 }, "expect": { "error": "InvalidHandle" } },
+        { "op": "free", "handle": { "index": 3, "generation": 0 }, "expect": { "error": "InvalidHandle" } },
+        { "op": "count", "expect": { "value": 1 } }
+      ]
+    },
+    {
+      "name": "a handle with the wrong generation is stale, not invalid",
+      "capacity": 2,
+      "ops": [
+        { "op": "allocate", "value": 5, "as": "a", "expect": { "handle": { "index": 0, "generation": 0 } } },
+        { "op": "get", "handle": { "index": 0, "generation": 1 }, "expect": { "error": "Stale" } },
+        { "op": "get", "handle": { "index": 0, "generation": 4294967295 }, "expect": { "error": "Stale" } },
+        { "op": "set", "handle": { "index": 0, "generation": 1 }, "value": 6, "expect": { "error": "Stale" } },
+        { "op": "free", "handle": { "index": 0, "generation": 1 }, "expect": { "error": "Stale" } },
+        { "op": "get", "handle": "a", "expect": { "value": 5 } },
+        { "op": "count", "expect": { "value": 1 } }
+      ]
+    },
+    {
+      "name": "a slot that was never allocated is stale even with generation zero",
+      "capacity": 2,
+      "ops": [
+        { "op": "get", "handle": { "index": 1, "generation": 0 }, "expect": { "error": "Stale" } },
+        { "op": "free", "handle": { "index": 1, "generation": 0 }, "expect": { "error": "Stale" } },
+        { "op": "count", "expect": { "value": 0 } }
+      ]
+    },
+    {
+      "name": "the generation goes up by one on every free of the same slot",
+      "capacity": 1,
+      "ops": [
+        { "op": "allocate", "value": 1, "as": "a", "expect": { "handle": { "index": 0, "generation": 0 } } },
+        { "op": "free", "handle": "a", "expect": { "ok": true } },
+        { "op": "allocate", "value": 2, "as": "b", "expect": { "handle": { "index": 0, "generation": 1 } } },
+        { "op": "free", "handle": "b", "expect": { "ok": true } },
+        { "op": "allocate", "value": 3, "as": "c", "expect": { "handle": { "index": 0, "generation": 2 } } },
+        { "op": "get", "handle": "a", "expect": { "error": "Stale" } },
+        { "op": "get", "handle": "b", "expect": { "error": "Stale" } },
+        { "op": "get", "handle": "c", "expect": { "value": 3 } }
+      ]
+    },
+    {
+      "name": "reset of an empty pool changes no generation",
+      "capacity": 2,
+      "ops": [
+        { "op": "reset", "expect": { "ok": true } },
+        { "op": "allocate", "value": 1, "expect": { "handle": { "index": 0, "generation": 0 } } },
+        { "op": "allocate", "value": 2, "expect": { "handle": { "index": 1, "generation": 0 } } }
+      ]
+    },
+    {
+      "name": "reset raises the generation only of occupied slots",
+      "capacity": 3,
+      "ops": [
+        { "op": "allocate", "value": 1, "as": "a", "expect": { "handle": { "index": 0, "generation": 0 } } },
+        { "op": "allocate", "value": 2, "as": "b", "expect": { "handle": { "index": 1, "generation": 0 } } },
+        { "op": "free", "handle": "a", "expect": { "ok": true } },
+        { "op": "reset", "expect": { "ok": true } },
+        { "op": "count", "expect": { "value": 0 } },
+        { "op": "allocate", "value": 0, "expect": { "handle": { "index": 0, "generation": 1 } } },
+        { "op": "allocate", "value": 0, "expect": { "handle": { "index": 1, "generation": 1 } } },
+        { "op": "allocate", "value": 0, "expect": { "handle": { "index": 2, "generation": 0 } } }
+      ]
+    },
+    {
+      "name": "a failed allocate on a full pool changes nothing",
+      "capacity": 1,
+      "ops": [
+        { "op": "allocate", "value": 7, "as": "a", "expect": { "handle": { "index": 0, "generation": 0 } } },
+        { "op": "allocate", "value": 8, "expect": { "error": "Full" } },
+        { "op": "get", "handle": "a", "expect": { "value": 7 } },
+        { "op": "count", "expect": { "value": 1 } },
+        { "op": "free", "handle": "a", "expect": { "ok": true } },
+        { "op": "allocate", "value": 9, "expect": { "handle": { "index": 0, "generation": 1 } } }
+      ]
+    }
+  ]
+}

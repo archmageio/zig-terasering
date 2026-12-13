@@ -1,0 +1,167 @@
+{
+  "suite": "arena",
+  "cases": [
+    {
+      "name": "basic sequence with padding",
+      "capacity": 64,
+      "ops": [
+        { "op": "alloc", "size": 1, "align": 1, "expect": { "offset": 0 } },
+        { "op": "alloc", "size": 8, "align": 8, "expect": { "offset": 8 } },
+        { "op": "alloc", "size": 4, "align": 4, "expect": { "offset": 16 } },
+        { "op": "used", "expect": { "value": 20 } }
+      ]
+    },
+    {
+      "name": "exact fill then full",
+      "capacity": 16,
+      "ops": [
+        { "op": "alloc", "size": 16, "align": 1, "expect": { "offset": 0 } },
+        { "op": "alloc", "size": 1, "align": 1, "expect": { "error": "Full" } },
+        { "op": "used", "expect": { "value": 16 } }
+      ]
+    },
+    {
+      "name": "failed allocation leaves the cursor unchanged",
+      "capacity": 16,
+      "ops": [
+        { "op": "alloc", "size": 10, "align": 1, "expect": { "offset": 0 } },
+        { "op": "alloc", "size": 8, "align": 1, "expect": { "error": "Full" } },
+        { "op": "used", "expect": { "value": 10 } },
+        { "op": "alloc", "size": 6, "align": 1, "expect": { "offset": 10 } },
+        { "op": "used", "expect": { "value": 16 } }
+      ]
+    },
+    {
+      "name": "alignment padding can make an allocation not fit",
+      "capacity": 16,
+      "ops": [
+        { "op": "alloc", "size": 1, "align": 1, "expect": { "offset": 0 } },
+        { "op": "alloc", "size": 8, "align": 16, "expect": { "error": "Full" } },
+        { "op": "used", "expect": { "value": 1 } }
+      ]
+    },
+    {
+      "name": "reset reuses the whole block",
+      "capacity": 32,
+      "ops": [
+        { "op": "alloc", "size": 32, "align": 1, "expect": { "offset": 0 } },
+        { "op": "alloc", "size": 1, "align": 1, "expect": { "error": "Full" } },
+        { "op": "reset", "expect": { "ok": true } },
+        { "op": "used", "expect": { "value": 0 } },
+        { "op": "alloc", "size": 32, "align": 1, "expect": { "offset": 0 } }
+      ]
+    },
+    {
+      "name": "invalid arguments change nothing",
+      "capacity": 32,
+      "ops": [
+        { "op": "alloc", "size": 4, "align": 4, "expect": { "offset": 0 } },
+        { "op": "alloc", "size": 0, "align": 1, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 4, "align": 0, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 4, "align": 3, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 4, "align": 32, "expect": { "error": "InvalidArgument" } },
+        { "op": "used", "expect": { "value": 4 } }
+      ]
+    },
+    {
+      "name": "exact fit with alignment",
+      "capacity": 24,
+      "ops": [
+        { "op": "alloc", "size": 4, "align": 4, "expect": { "offset": 0 } },
+        { "op": "alloc", "size": 16, "align": 8, "expect": { "offset": 8 } },
+        { "op": "used", "expect": { "value": 24 } },
+        { "op": "alloc", "size": 1, "align": 1, "expect": { "error": "Full" } }
+      ]
+    },
+    {
+      "name": "zero capacity is rejected at creation",
+      "capacity": 0,
+      "create_error": "InvalidArgument"
+    },
+    {
+      "name": "negative capacity is rejected at creation",
+      "note": "Skip this case if the port's argument type cannot hold a negative number, and say so in the report (SPEC section 7.1).",
+      "capacity": -1,
+      "create_error": "InvalidArgument"
+    },
+    {
+      "name": "negative size and negative align are invalid",
+      "note": "Skip this case if the port's argument type cannot hold a negative number, and say so in the report (SPEC section 7.1).",
+      "capacity": 32,
+      "ops": [
+        { "op": "alloc", "size": -1, "align": 1, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 4, "align": -1, "expect": { "error": "InvalidArgument" } },
+        { "op": "used", "expect": { "value": 0 } }
+      ]
+    },
+    {
+      "name": "every align that is not a power of two in 1 to 16 is invalid",
+      "capacity": 256,
+      "ops": [
+        { "op": "alloc", "size": 1, "align": 0, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 1, "align": 3, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 1, "align": 5, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 1, "align": 6, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 1, "align": 12, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 1, "align": 24, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 1, "align": 32, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 1, "align": 64, "expect": { "error": "InvalidArgument" } },
+        { "op": "used", "expect": { "value": 0 } }
+      ]
+    },
+    {
+      "name": "every power of two align from 1 to 16 is accepted",
+      "capacity": 64,
+      "ops": [
+        { "op": "alloc", "size": 1, "align": 1, "expect": { "offset": 0 } },
+        { "op": "alloc", "size": 1, "align": 2, "expect": { "offset": 2 } },
+        { "op": "alloc", "size": 1, "align": 4, "expect": { "offset": 4 } },
+        { "op": "alloc", "size": 1, "align": 8, "expect": { "offset": 8 } },
+        { "op": "alloc", "size": 1, "align": 16, "expect": { "offset": 16 } },
+        { "op": "used", "expect": { "value": 17 } }
+      ]
+    },
+    {
+      "name": "a request larger than the capacity is Full and changes nothing",
+      "note": "The two large sizes need an argument type wider than 32 bits. Skip them in a port that has none, and say so.",
+      "capacity": 32,
+      "ops": [
+        { "op": "alloc", "size": 33, "align": 1, "expect": { "error": "Full" } },
+        { "op": "alloc", "size": 4294967296, "align": 1, "expect": { "error": "Full" } },
+        { "op": "alloc", "size": 9007199254740991, "align": 16, "expect": { "error": "Full" } },
+        { "op": "used", "expect": { "value": 0 } },
+        { "op": "alloc", "size": 32, "align": 1, "expect": { "offset": 0 } }
+      ]
+    },
+    {
+      "name": "an invalid argument is reported even when the arena is full",
+      "capacity": 8,
+      "ops": [
+        { "op": "alloc", "size": 8, "align": 1, "expect": { "offset": 0 } },
+        { "op": "alloc", "size": 1, "align": 1, "expect": { "error": "Full" } },
+        { "op": "alloc", "size": 0, "align": 1, "expect": { "error": "InvalidArgument" } },
+        { "op": "alloc", "size": 1, "align": 3, "expect": { "error": "InvalidArgument" } },
+        { "op": "used", "expect": { "value": 8 } }
+      ]
+    },
+    {
+      "name": "reset after a failed allocation makes the whole block available",
+      "capacity": 4,
+      "ops": [
+        { "op": "alloc", "size": 5, "align": 1, "expect": { "error": "Full" } },
+        { "op": "reset", "expect": { "ok": true } },
+        { "op": "alloc", "size": 4, "align": 1, "expect": { "offset": 0 } },
+        { "op": "used", "expect": { "value": 4 } }
+      ]
+    },
+    {
+      "name": "capacity of one byte",
+      "capacity": 1,
+      "ops": [
+        { "op": "alloc", "size": 1, "align": 16, "expect": { "offset": 0 } },
+        { "op": "alloc", "size": 1, "align": 1, "expect": { "error": "Full" } },
+        { "op": "used", "expect": { "value": 1 } }
+      ]
+    }
+  ]
+}
