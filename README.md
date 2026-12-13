@@ -19,23 +19,38 @@ Zig **0.17.1**. `build.zig.zon` declares `minimum_zig_version = "0.17.1"`, but Z
 
 ## Installation
 
-```sh
-zig fetch --save git+https://github.com/North-Zen/zig-terasering#v0.1.0
-```
+The repository is private. `zig fetch` cannot read a private GitHub repository (it does not use git credentials), so vendor the package into your project.
 
-The repository is private for now. `zig fetch` does not use your git credentials, so while it stays private, clone it and fetch the local copy instead:
+1. Copy release 0.2.0 into your project, for example under `vendor/terasering`. Either as a git submodule:
 
-```sh
-git clone --branch v0.1.0 git@github.com:North-Zen/zig-terasering.git ../zig-terasering
-zig fetch --save=terasering ../zig-terasering
-```
+   ```sh
+   git submodule add git@github.com:North-Zen/zig-terasering.git vendor/terasering
+   git -C vendor/terasering checkout v0.2.0
+   ```
 
-Then in `build.zig`:
+   or as a plain copy:
 
-```zig
-const terasering = b.dependency("terasering", .{ .target = target, .optimize = optimize });
-exe.root_module.addImport("terasering", terasering.module("terasering"));
-```
+   ```sh
+   git clone --branch v0.2.0 git@github.com:North-Zen/zig-terasering.git vendor/terasering
+   rm -rf vendor/terasering/.git
+   ```
+
+2. Declare it as a path dependency in your `build.zig.zon`. A path dependency needs no hash:
+
+   ```zig
+   .dependencies = .{
+       .terasering = .{ .path = "vendor/terasering" },
+   },
+   ```
+
+3. Import the module in your `build.zig`:
+
+   ```zig
+   const terasering = b.dependency("terasering", .{ .target = target, .optimize = optimize });
+   exe.root_module.addImport("terasering", terasering.module("terasering"));
+   ```
+
+To upgrade, check out or copy a newer tag into the same folder. Checked with a consumer project on Zig 0.17.1 (plain copy and path dependency).
 
 ## Examples
 

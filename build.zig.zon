@@ -1,6 +1,6 @@
 .{
     .name = .terasering,
-    .version = "0.1.0",
+    .version = "0.2.0",
     .fingerprint = 0xbb94f5fb4efe7069, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
     .dependencies = .{},
