@@ -91,6 +91,81 @@ pub const Arena = struct {
     fn live(self: *const Arena) []align(block_alignment.toByteUnits()) u8 {
         return self.block orelse @panic("terasering: use of Arena after release");
     }
+
+    /// Convenience layer outside the SPEC (section 6): the arena as a
+    /// `std.mem.Allocator`, so standard containers can use it.
+    ///
+    /// - `alloc` is the SPEC `alloc`. An alignment above 16 cannot be served
+    ///   and fails as `error.OutOfMemory`, like `Full`.
+    /// - `free` reclaims the bytes only when they are the last allocation;
+    ///   otherwise it does nothing. `reset` reclaims everything.
+    /// - `resize` grows or shrinks the last allocation in place, and shrinks
+    ///   any other allocation without reclaiming its tail. `remap` never moves.
+    ///
+    /// Every slice obtained through this allocator is invalid after `reset`
+    /// or `deinit`; this is not detected (SPEC section 5).
+    pub fn allocator(self: *Arena) Allocator {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    const vtable: Allocator.VTable = .{
+        .alloc = vtableAlloc,
+        .resize = vtableResize,
+        .remap = vtableRemap,
+        .free = vtableFree,
+    };
+
+    fn fromContext(ctx: *anyopaque) *Arena {
+        // `ctx` is the `*Arena` stored by `allocator()`.
+        return @ptrCast(@alignCast(ctx));
+    }
+
+    /// Offset of `memory` in the block. Panics when `memory` is not inside
+    /// the used part of the block: it was not obtained from this arena, or
+    /// the arena was reset after it was obtained.
+    fn offsetOf(self: *const Arena, memory: []u8) usize {
+        const block = self.live();
+        const start = @intFromPtr(memory.ptr) -% @intFromPtr(block.ptr);
+        if (start > self.cursor or memory.len > self.cursor - start) {
+            @panic("terasering: memory passed to Arena.allocator() is not a live allocation of this arena");
+        }
+        return start;
+    }
+
+    fn isLast(self: *const Arena, start: usize, len: usize) bool {
+        return start + len == self.cursor;
+    }
+
+    fn vtableAlloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        _ = ret_addr;
+        const self = fromContext(ctx);
+        const offset = self.alloc(len, alignment.toByteUnits()) catch return null;
+        return self.live().ptr + offset;
+    }
+
+    fn vtableResize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+        _ = alignment;
+        _ = ret_addr;
+        const self = fromContext(ctx);
+        const start = self.offsetOf(memory);
+        if (!self.isLast(start, memory.len)) return new_len <= memory.len;
+        const end = std.math.add(usize, start, new_len) catch return false;
+        if (end > self.live().len) return false;
+        self.cursor = end;
+        return true;
+    }
+
+    fn vtableRemap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        return if (vtableResize(ctx, memory, alignment, new_len, ret_addr)) memory.ptr else null;
+    }
+
+    fn vtableFree(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+        _ = alignment;
+        _ = ret_addr;
+        const self = fromContext(ctx);
+        const start = self.offsetOf(memory);
+        if (self.isLast(start, memory.len)) self.cursor = start;
+    }
 };
 
 /// True when `alignment` is a power of two from 1 to `max_alignment`.
@@ -259,4 +334,78 @@ test "3.5 release: deinit frees the block exactly once" {
     arena.deinit();
     try testing.expectEqual(null, arena.block);
     try testing.expectEqual(1, failing.deallocations);
+}
+
+test "allocator(): meets the std.mem.Allocator contract (std.heap.testAllocator)" {
+    var arena: Arena = try .create(testing.allocator, 1 << 20);
+    defer arena.deinit();
+    try std.heap.testAllocator(arena.allocator());
+    arena.reset();
+    try std.heap.testAllocatorAlignedShrink(arena.allocator());
+}
+
+test "allocator(): every alignment from 1 to 16 under the validation wrapper" {
+    var arena: Arena = try .create(testing.allocator, 4096);
+    defer arena.deinit();
+    var validation = std.mem.validationWrap(arena.allocator());
+    const a = validation.allocator();
+    inline for (.{ .@"1", .@"2", .@"4", .@"8", .@"16" }) |alignment| {
+        const s = try a.alignedAlloc(u8, alignment, 3);
+        try testing.expect(std.mem.isAligned(@intFromPtr(s.ptr), comptime std.mem.Alignment.toByteUnits(alignment)));
+        a.free(s);
+    }
+}
+
+test "allocator(): alignment above 16 and a full arena are OutOfMemory" {
+    var arena: Arena = try .create(testing.allocator, 64);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectError(error.OutOfMemory, a.alignedAlloc(u8, .@"32", 1));
+    try testing.expectError(error.OutOfMemory, a.alloc(u8, 65));
+    try testing.expectEqual(0, arena.used());
+}
+
+test "allocator(): free reclaims only the last allocation" {
+    var arena: Arena = try .create(testing.allocator, 64);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const first = try a.alloc(u8, 8);
+    const second = try a.alloc(u8, 8);
+    try testing.expectEqual(16, arena.used());
+    a.free(first);
+    try testing.expectEqual(16, arena.used());
+    a.free(second);
+    try testing.expectEqual(8, arena.used());
+}
+
+test "allocator(): resize grows the last allocation in place and refuses others" {
+    var arena: Arena = try .create(testing.allocator, 64);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const first = try a.alloc(u8, 8);
+    try testing.expect(a.resize(first, 32));
+    try testing.expectEqual(32, arena.used());
+    const grown = first.ptr[0..32];
+    const second = try a.alloc(u8, 8);
+    try testing.expect(!a.resize(grown, 40));
+    try testing.expect(a.resize(grown, 16));
+    try testing.expectEqual(40, arena.used());
+    try testing.expect(!a.resize(second, 64));
+    try testing.expectEqual(null, a.remap(second, 64));
+}
+
+test "allocator(): a standard container on the arena, released by reset" {
+    var arena: Arena = try .create(testing.allocator, 4096);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (0..3) |_| {
+        var list: std.ArrayList(u32) = .empty;
+        for (0..100) |i| try list.append(a, @intCast(i));
+        try testing.expectEqual(4950, sum: {
+            var s: u32 = 0;
+            for (list.items) |x| s += x;
+            break :sum s;
+        });
+        arena.reset();
+    }
 }
