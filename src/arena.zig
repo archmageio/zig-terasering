@@ -1,0 +1,262 @@
+//! Bump arena over one fixed-capacity block (SPEC section 3).
+//!
+//! Only `create` and `deinit` take a `std.mem.Allocator`. Every other
+//! operation works inside the block it already owns, so it cannot allocate
+//! (SPEC guarantee 5.1).
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+/// Errors of `Arena.create`.
+pub const CreateError = error{ InvalidArgument, OutOfMemory };
+
+/// Errors of `Arena.alloc`.
+pub const AllocError = error{ InvalidArgument, Full };
+
+/// Largest alignment `alloc` accepts (SPEC section 3.2).
+pub const max_alignment = 16;
+
+/// Alignment of the block start. At least 16 (SPEC section 3.1).
+pub const block_alignment: std.mem.Alignment = .@"16";
+
+pub const Arena = struct {
+    /// Allocator that owns the block. Used only by `create` and `deinit`.
+    gpa: Allocator,
+    /// The block. `null` after `deinit`; every operation asserts it is not null.
+    block: ?[]align(block_alignment.toByteUnits()) u8,
+    /// Number of bytes consumed so far (SPEC `used`).
+    cursor: usize,
+
+    /// Obtains one block of `capacity_bytes` bytes from `gpa`.
+    /// The block contents are undefined. Release it with `deinit`.
+    pub fn create(gpa: Allocator, capacity_bytes: usize) CreateError!Arena {
+        if (capacity_bytes == 0) return error.InvalidArgument;
+        const block = try gpa.alignedAlloc(u8, block_alignment, capacity_bytes);
+        return .{ .gpa = gpa, .block = block, .cursor = 0 };
+    }
+
+    /// Releases the block. A second call, or any use of the arena after this
+    /// call, panics with a message that starts with "terasering:" in every
+    /// build mode.
+    pub fn deinit(self: *Arena) void {
+        const block = self.block orelse @panic("terasering: double release of Arena");
+        self.gpa.free(block);
+        self.block = null;
+        self.cursor = 0;
+    }
+
+    /// Reserves `size` bytes aligned to `alignment` and returns their offset
+    /// from the block start. The memory is not initialized.
+    ///
+    /// `size` must be greater than 0. `alignment` must be a power of two from
+    /// 1 to 16. Fails with `Full` when the request does not fit; a failed call
+    /// changes nothing.
+    pub fn alloc(self: *Arena, size: usize, alignment: usize) AllocError!usize {
+        const block = self.live();
+        if (size == 0) return error.InvalidArgument;
+        if (!isValidAlignment(alignment)) return error.InvalidArgument;
+        const start = try bump(self.cursor, size, alignment, block.len);
+        self.cursor = start + size;
+        return start;
+    }
+
+    /// Makes the whole block available again. Every offset returned before
+    /// is invalid afterwards; this is not detected (SPEC section 5).
+    pub fn reset(self: *Arena) void {
+        _ = self.live();
+        self.cursor = 0;
+    }
+
+    /// Number of bytes consumed so far, including alignment padding.
+    pub fn used(self: *const Arena) usize {
+        _ = self.live();
+        return self.cursor;
+    }
+
+    /// The capacity given to `create`.
+    pub fn capacity(self: *const Arena) usize {
+        return self.live().len;
+    }
+
+    /// Convenience outside the SPEC (section 6): the `len` bytes at `offset`.
+    /// Asserts that the range lies inside the consumed part of the block.
+    pub fn bytes(self: *const Arena, offset: usize, len: usize) []u8 {
+        const block = self.live();
+        const end = std.math.add(usize, offset, len) catch
+            @panic("terasering: Arena.bytes range overflows");
+        if (end > self.cursor) @panic("terasering: Arena.bytes range is outside the used part");
+        return block[offset..end];
+    }
+
+    fn live(self: *const Arena) []align(block_alignment.toByteUnits()) u8 {
+        return self.block orelse @panic("terasering: use of Arena after release");
+    }
+};
+
+/// True when `alignment` is a power of two from 1 to `max_alignment`.
+pub fn isValidAlignment(alignment: usize) bool {
+    return alignment != 0 and alignment <= max_alignment and (alignment & (alignment - 1)) == 0;
+}
+
+/// The SPEC 3.2 algorithm as a pure function. Returns the start offset of a
+/// request of `size` bytes at `alignment`, with the cursor at `cursor`, in a
+/// block of `capacity_bytes`. Any overflow is `Full`.
+/// Assumes `isValidAlignment(alignment)`.
+pub fn bump(cursor: usize, size: usize, alignment: usize, capacity_bytes: usize) error{Full}!usize {
+    const mask = alignment - 1;
+    const start = (std.math.add(usize, cursor, mask) catch return error.Full) & ~mask;
+    const end = std.math.add(usize, start, size) catch return error.Full;
+    if (end > capacity_bytes) return error.Full;
+    return start;
+}
+
+const testing = std.testing;
+
+test "3.1 create: capacity 0 is InvalidArgument and requests no memory" {
+    var failing: testing.FailingAllocator = .init(testing.allocator, .{});
+    try testing.expectError(error.InvalidArgument, Arena.create(failing.allocator(), 0));
+    try testing.expectEqual(0, failing.allocations);
+}
+
+test "3.1 create: an allocator that fails gives OutOfMemory" {
+    try testing.expectError(error.OutOfMemory, Arena.create(testing.failing_allocator, 64));
+}
+
+test "3.1 create: every allocation failure point is reported and leaks nothing" {
+    try testing.checkAllAllocationFailures(testing.allocator, struct {
+        fn run(gpa: Allocator) !void {
+            var arena: Arena = try .create(gpa, 128);
+            defer arena.deinit();
+        }
+    }.run, .{});
+}
+
+test "3.1 create: block start aligned to 16, used 0, one allocation" {
+    var failing: testing.FailingAllocator = .init(testing.allocator, .{});
+    var arena: Arena = try .create(failing.allocator(), 3);
+    defer arena.deinit();
+    try testing.expect(std.mem.isAligned(@intFromPtr(arena.block.?.ptr), 16));
+    try testing.expectEqual(0, arena.used());
+    try testing.expectEqual(3, arena.capacity());
+    try testing.expectEqual(1, failing.allocations);
+}
+
+test "3.2 alloc: size 0 is InvalidArgument" {
+    var arena: Arena = try .create(testing.allocator, 32);
+    defer arena.deinit();
+    try testing.expectError(error.InvalidArgument, arena.alloc(0, 1));
+    try testing.expectEqual(0, arena.used());
+}
+
+test "3.2 alloc: only powers of two from 1 to 16 are valid alignments" {
+    var arena: Arena = try .create(testing.allocator, 256);
+    defer arena.deinit();
+    for ([_]usize{ 0, 3, 5, 6, 7, 12, 17, 24, 32, 64, std.math.maxInt(usize) }) |a| {
+        try testing.expectError(error.InvalidArgument, arena.alloc(1, a));
+    }
+    try testing.expectEqual(0, arena.used());
+    for ([_]usize{ 1, 2, 4, 8, 16 }) |a| {
+        const offset = try arena.alloc(1, a);
+        try testing.expect(std.mem.isAligned(offset, a));
+    }
+}
+
+test "3.2 alloc: an invalid argument is reported even when the arena is full" {
+    var arena: Arena = try .create(testing.allocator, 8);
+    defer arena.deinit();
+    try testing.expectEqual(0, try arena.alloc(8, 1));
+    try testing.expectError(error.Full, arena.alloc(1, 1));
+    try testing.expectError(error.InvalidArgument, arena.alloc(0, 1));
+    try testing.expectError(error.InvalidArgument, arena.alloc(1, 3));
+}
+
+test "3.2 alloc: algorithm start = alignUp(used, align), used = start + size" {
+    var arena: Arena = try .create(testing.allocator, 64);
+    defer arena.deinit();
+    try testing.expectEqual(0, try arena.alloc(1, 1));
+    try testing.expectEqual(8, try arena.alloc(8, 8));
+    try testing.expectEqual(16, try arena.alloc(4, 4));
+    try testing.expectEqual(20, arena.used());
+    try testing.expectEqual(32, try arena.alloc(1, 16));
+    try testing.expectEqual(33, arena.used());
+}
+
+test "3.2 alloc: a failed allocation leaves used unchanged" {
+    var arena: Arena = try .create(testing.allocator, 16);
+    defer arena.deinit();
+    _ = try arena.alloc(1, 1);
+    try testing.expectError(error.Full, arena.alloc(8, 16));
+    try testing.expectError(error.Full, arena.alloc(std.math.maxInt(usize), 1));
+    try testing.expectError(error.Full, arena.alloc(std.math.maxInt(usize), 16));
+    try testing.expectEqual(1, arena.used());
+    try testing.expectEqual(1, try arena.alloc(15, 1));
+    try testing.expectEqual(16, arena.used());
+}
+
+test "3.2 alloc: arithmetic overflow is Full" {
+    const max = std.math.maxInt(usize);
+    try testing.expectError(error.Full, bump(max, 1, 1, max));
+    try testing.expectError(error.Full, bump(max - 3, 1, 16, max));
+    try testing.expectError(error.Full, bump(16, max, 1, max));
+    try testing.expectError(error.Full, bump(max - 1, 2, 1, max));
+    try testing.expectEqual(max - 1, try bump(max - 1, 1, 1, max));
+}
+
+test "3.2 alloc: aligned offsets are aligned addresses and allocations do not overlap" {
+    var arena: Arena = try .create(testing.allocator, 512);
+    defer arena.deinit();
+    const Range = struct { offset: usize, len: usize };
+    var ranges: [512]Range = undefined;
+    var n: usize = 0;
+    const alignments = [_]usize{ 1, 2, 4, 8, 16 };
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        const a = alignments[i % alignments.len];
+        const size = 1 + i % 7;
+        const offset = arena.alloc(size, a) catch |err| switch (err) {
+            error.Full => break,
+            error.InvalidArgument => return err,
+        };
+        const slice = arena.bytes(offset, size);
+        try testing.expect(std.mem.isAligned(@intFromPtr(slice.ptr), a));
+        @memset(slice, @truncate(n));
+        ranges[n] = .{ .offset = offset, .len = size };
+        n += 1;
+    }
+    try testing.expect(n > 10);
+    for (ranges[0..n], 0..) |r, k| {
+        for (arena.bytes(r.offset, r.len)) |b| try testing.expectEqual(@as(u8, @truncate(k)), b);
+    }
+}
+
+test "3.3 reset: used becomes 0 and the block is kept" {
+    var failing: testing.FailingAllocator = .init(testing.allocator, .{});
+    var arena: Arena = try .create(failing.allocator(), 32);
+    defer arena.deinit();
+    const ptr = arena.block.?.ptr;
+    try testing.expectEqual(0, try arena.alloc(32, 1));
+    try testing.expectError(error.Full, arena.alloc(1, 1));
+    arena.reset();
+    try testing.expectEqual(0, arena.used());
+    try testing.expectEqual(ptr, arena.block.?.ptr);
+    try testing.expectEqual(0, try arena.alloc(32, 1));
+    try testing.expectEqual(1, failing.allocations);
+    try testing.expectEqual(0, failing.deallocations);
+}
+
+test "3.4 queries: used and capacity" {
+    var arena: Arena = try .create(testing.allocator, 100);
+    defer arena.deinit();
+    try testing.expectEqual(100, arena.capacity());
+    _ = try arena.alloc(10, 1);
+    try testing.expectEqual(10, arena.used());
+    try testing.expectEqual(100, arena.capacity());
+}
+
+test "3.5 release: deinit frees the block exactly once" {
+    var failing: testing.FailingAllocator = .init(testing.allocator, .{});
+    var arena: Arena = try .create(failing.allocator(), 16);
+    arena.deinit();
+    try testing.expectEqual(null, arena.block);
+    try testing.expectEqual(1, failing.deallocations);
+}
