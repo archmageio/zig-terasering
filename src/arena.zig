@@ -1,8 +1,9 @@
 //! Bump arena over one fixed-capacity block (SPEC section 3).
 //!
-//! Only `create` and `deinit` take a `std.mem.Allocator`. Every other
-//! operation works inside the block it already owns, so it cannot allocate
-//! (SPEC guarantee 5.1).
+//! Only `create` takes a `std.mem.Allocator`; `deinit` uses the one stored
+//! by `create`. Every other operation works inside the block it already owns
+//! and never calls an allocator (SPEC guarantee 5.1). The counting-allocator
+//! test in tests/spec_checks.zig checks this at run time.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

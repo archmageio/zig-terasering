@@ -11,11 +11,11 @@ Two allocators for hot paths, with a fixed capacity chosen at creation:
 - **`Arena`**: a bump allocator over one block. `alloc` moves a cursor and returns an offset. `reset` drops everything at once.
 - **`Pool(T)`**: a fixed array of typed slots with a free list. Every slot carries a generation, so a handle to a freed value is reported as `error.Stale` instead of reading whatever now lives in the slot.
 
-This is the Zig port of the Terasering specification (SPEC v0.1, revision 1), the same specification the Swift port ([North-Zen/swift-terasering](https://github.com/North-Zen/swift-terasering)) implements. It runs the same conformance vectors: every case passes except three cases with negative arguments, which `usize` cannot represent and which SPEC section 7.1 allows a port to skip. The two ports have not been compared against each other directly. See [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
+This is the Zig port of the Terasering specification (SPEC v0.1, revision 1), the same specification the Swift port ([North-Zen/swift-terasering](https://github.com/North-Zen/swift-terasering)) implements. It runs the same conformance vectors. Measured on Apple M1 with Zig 0.17.1: every case passes except three cases with negative arguments, which `usize` cannot represent and which SPEC section 7.1 allows a port to skip. The two ports have not been compared against each other directly. See [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
 
 ## Requirements
 
-Zig **0.17.1**, pinned with `minimum_zig_version` in `build.zig.zon`. Zig is pre-1.0 and its standard library changes between minor releases, so other versions are not supported. No dependencies outside the Zig standard library.
+Zig **0.17.1**. `build.zig.zon` declares `minimum_zig_version = "0.17.1"`, but Zig 0.17.1 does not enforce that field, so `build.zig` checks the compiler itself and stops with a compile error on anything other than 0.17.x with patch 1 or later. Zig is pre-1.0 and its standard library changes between minor releases, so other versions are not supported. No dependencies outside the Zig standard library.
 
 ## Installation
 
@@ -106,7 +106,7 @@ while (nextRequest()) |request| {
 
 Each function returns its own small error set, so a `switch` on the error is exhaustive. `terasering.Error` is the union of all five SPEC error names. `Handle` is `struct { index: u32, generation: u32 }`.
 
-Only `create` takes a `std.mem.Allocator`. The other operations have no allocator to call, so they cannot allocate (SPEC 5.1). A test checks this at compile time from the function signatures.
+Only `create` takes a `std.mem.Allocator`; `deinit` uses the one `create` stored. The other operations never call an allocator (SPEC 5.1). Two tests check this: a compile-time test fails the build if any public function other than `create` has a `std.mem.Allocator` parameter, and a counting allocator shows at run time that the hot path makes no allocator calls. A signature cannot prove the second part on its own, because every operation can reach the stored allocator.
 
 `Pool(T)` accepts only trivial element types: integers, floats, `bool`, enums, `void`, error sets, and arrays, vectors, optionals, error unions, structs and unions made of those. A type that contains a pointer or slice is a compile error.
 

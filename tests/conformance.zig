@@ -388,14 +388,16 @@ const pool_vectors = @embedFile("vectors/pool.json");
 const arena_additions = @embedFile("proposed-vectors/arena-additions.json");
 const pool_additions = @embedFile("proposed-vectors/pool-additions.json");
 
-/// Cases skipped because `usize` cannot hold a negative argument.
+/// Cases skipped because `usize` cannot hold a negative argument, plus, on a
+/// target with a 32-bit `usize`, the cases with values above 4294967295.
+const usize_is_32 = @bitSizeOf(usize) <= 32;
 const arena_skips = [_][]const u8{
     "negative capacity is rejected at creation",
     "negative size and negative align are invalid",
-};
+} ++ if (usize_is_32) [_][]const u8{"a request larger than the capacity is Full and changes nothing"} else [_][]const u8{};
 const pool_skips = [_][]const u8{
     "negative capacity is rejected at creation",
-};
+} ++ if (usize_is_32) [_][]const u8{"capacity above 4294967295 is rejected at creation"} else [_][]const u8{};
 
 fn expectConformance(json_bytes: []const u8, expected_skips: []const []const u8, min_cases: usize) !void {
     var report = try run(testing.allocator, json_bytes);
@@ -487,11 +489,12 @@ test "a handle in expect that u32 cannot hold skips the case before any op runs"
     const json =
         \\{"suite": "pool", "cases": [
         \\  {"name": "big expected handle", "capacity": 1, "ops": [
-        \\    {"op": "count", "expect": {"value": 0}},
+        \\    {"op": "count", "expect": {"value": 99}},
         \\    {"op": "allocate", "value": 1, "expect": {"handle": {"index": 4294967296, "generation": 0}}}]}
         \\]}
     ;
     var report = try run(testing.allocator, json);
     defer report.deinit();
+    // If op 0 ran, its wrong expectation would make the case fail.
     try testing.expect(report.results[0].outcome == .skipped);
 }

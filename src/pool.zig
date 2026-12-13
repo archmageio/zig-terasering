@@ -1,8 +1,9 @@
 //! Typed pool with generational handles (SPEC section 4).
 //!
-//! Only `create` and `deinit` take a `std.mem.Allocator`. Every other
-//! operation works inside the block the pool already owns, so it cannot
-//! allocate (SPEC guarantee 5.1).
+//! Only `create` takes a `std.mem.Allocator`; `deinit` uses the one stored
+//! by `create`. Every other operation works inside the block the pool already owns
+//! and never calls an allocator (SPEC guarantee 5.1). The counting-allocator
+//! test in tests/spec_checks.zig checks this at run time.
 
 const std = @import("std");
 const builtin = @import("builtin");
