@@ -21,17 +21,17 @@ Zig **0.17.1**. `build.zig.zon` declares `minimum_zig_version = "0.17.1"`, but Z
 
 The repository is private. `zig fetch` cannot read a private GitHub repository (it does not use git credentials), so vendor the package into your project.
 
-1. Copy release 0.2.0 into your project, for example under `vendor/terasering`. Either as a git submodule:
+1. Copy release 0.3.0 into your project, for example under `vendor/terasering`. Either as a git submodule:
 
    ```sh
    git submodule add git@github.com:North-Zen/zig-terasering.git vendor/terasering
-   git -C vendor/terasering checkout v0.2.0
+   git -C vendor/terasering checkout v0.3.0
    ```
 
    or as a plain copy:
 
    ```sh
-   git clone --branch v0.2.0 git@github.com:North-Zen/zig-terasering.git vendor/terasering
+   git clone --branch v0.3.0 git@github.com:North-Zen/zig-terasering.git vendor/terasering
    rm -rf vendor/terasering/.git
    ```
 
