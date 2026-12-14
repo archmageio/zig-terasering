@@ -172,6 +172,12 @@ zig build fmt                           # format check
 
 Every test that allocates uses `std.testing.allocator` (directly or through a wrapper), which fails the test on any leak or double free. The panic programs in `tests/panic/` use the allocator of `std.process.Init` and are checked only for their panic.
 
+## Documentation
+
+- [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md): how the arena, the pool and the allocator layer work, in diagrams.
+- [docs/CONFORMANCE.md](docs/CONFORMANCE.md): every measured result, with the machine and the Zig version.
+- [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
