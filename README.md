@@ -11,7 +11,7 @@ Two allocators for hot paths, with a fixed capacity chosen at creation:
 - **`Arena`**: a bump allocator over one block. `alloc` moves a cursor and returns an offset. `reset` drops everything at once.
 - **`Pool(T)`**: a fixed array of typed slots with a free list. Every slot carries a generation, so a handle to a freed value is reported as `error.Stale` instead of reading whatever now lives in the slot.
 
-This is the Zig port of the Terasering specification (SPEC v0.1, revision 1), the same specification the Swift port ([archmage-io/swift-terasering](https://github.com/archmage-io/swift-terasering)) implements. It runs the same conformance vectors. Measured on Apple M1 with Zig 0.17.1: every case passes except three cases with negative arguments, which `usize` cannot represent and which SPEC section 7.1 allows a port to skip. The two ports have not been compared against each other directly. See [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
+This is the Zig port of the Terasering specification (SPEC v0.1, revision 1), the same specification the Swift port ([archmageio/swift-terasering](https://github.com/archmageio/swift-terasering)) implements. It runs the same conformance vectors. Measured on Apple M1 with Zig 0.17.1: every case passes except three cases with negative arguments, which `usize` cannot represent and which SPEC section 7.1 allows a port to skip. The two ports have not been compared against each other directly. See [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
 
 ## Requirements
 
@@ -24,14 +24,14 @@ The repository is private. `zig fetch` cannot read a private GitHub repository (
 1. Copy release 0.3.0 into your project, for example under `vendor/terasering`. Either as a git submodule:
 
    ```sh
-   git submodule add git@github.com:archmage-io/zig-terasering.git vendor/terasering
+   git submodule add git@github.com:archmageio/zig-terasering.git vendor/terasering
    git -C vendor/terasering checkout v0.3.0
    ```
 
    or as a plain copy:
 
    ```sh
-   git clone --branch v0.3.0 git@github.com:archmage-io/zig-terasering.git vendor/terasering
+   git clone --branch v0.3.0 git@github.com:archmageio/zig-terasering.git vendor/terasering
    rm -rf vendor/terasering/.git
    ```
 
