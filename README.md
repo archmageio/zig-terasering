@@ -99,7 +99,7 @@ while (nextRequest()) |request| {
 }
 ```
 
-`allocator()` is a convenience layer outside the SPEC. `free` reclaims memory only when it is the last allocation, `resize` grows only the last allocation in place, `remap` never moves memory, and an alignment above 16 fails as `error.OutOfMemory`.
+`allocator()` is a convenience layer outside the SPEC. `free` reclaims memory only when it is the last allocation, `resize` grows only the last allocation in place, `remap` never moves memory, and an alignment above 16, which the SPEC `alloc` refuses, is served by aligning the address inside the block. The padding counts in `used`. A request that does not fit fails as `error.OutOfMemory`.
 
 ## API
 

@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- `Arena.allocator()` serves alignments above 16. The block start is aligned to 16 only, so the layer aligns the address instead of the offset, and the padding counts in `used`. Before, such a request failed as `OutOfMemory`. The SPEC `alloc` is unchanged and still refuses alignments above 16 as `InvalidArgument`.
+
+### Added
+
+- Tests: `std.heap.testAllocatorAligned` (alignments up to 64) runs against `Arena.allocator()`, and a test places the block 16 bytes past a 4096 boundary so that an aligned offset is not an aligned address.
+- docs/CONFORMANCE.md: results on a 32-bit target (`wasm32-wasi` under Node.js WASI).
+
 ## [0.2.0] - 2026-12-14
 
 Release for use by other projects. No change to any SPEC behavior: the same vectors pass and the same three cases are skipped. Requires Zig 0.17.1.

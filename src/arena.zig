@@ -96,8 +96,11 @@ pub const Arena = struct {
     /// Convenience layer outside the SPEC (section 6): the arena as a
     /// `std.mem.Allocator`, so standard containers can use it.
     ///
-    /// - `alloc` is the SPEC `alloc`. An alignment above 16 cannot be served
-    ///   and fails as `error.OutOfMemory`, like `Full`.
+    /// - `alloc` with an alignment from 1 to 16 is the SPEC `alloc`. An
+    ///   alignment above 16, which the SPEC `alloc` refuses (SPEC section 8
+    ///   item 2), is served by aligning the address instead of the offset:
+    ///   the padding comes from the block and counts in `used`. A request
+    ///   that does not fit fails as `error.OutOfMemory`, like `Full`.
     /// - `free` reclaims the bytes only when they are the last allocation;
     ///   otherwise it does nothing. `reset` reclaims everything.
     /// - `resize` grows or shrinks the last allocation in place, and shrinks
@@ -141,8 +144,21 @@ pub const Arena = struct {
     fn vtableAlloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
         _ = ret_addr;
         const self = fromContext(ctx);
-        const offset = self.alloc(len, alignment.toByteUnits()) catch return null;
-        return self.live().ptr + offset;
+        const a = alignment.toByteUnits();
+        if (a <= max_alignment) {
+            const offset = self.alloc(len, a) catch return null;
+            return self.live().ptr + offset;
+        }
+        // The block start is aligned to 16 only, so an aligned offset is not
+        // an aligned address here. Bump on addresses instead. Neither sum can
+        // overflow: `base + block.len` is the end of a real allocation.
+        const block = self.live();
+        if (len == 0) return null;
+        const base = @intFromPtr(block.ptr);
+        const addr = bump(base + self.cursor, len, a, base + block.len) catch return null;
+        const start = addr - base;
+        self.cursor = start + len;
+        return block.ptr + start;
     }
 
     fn vtableResize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
@@ -178,7 +194,7 @@ pub fn isValidAlignment(alignment: usize) bool {
 /// The SPEC 3.2 algorithm as a pure function. Returns the start offset of a
 /// request of `size` bytes at `alignment`, with the cursor at `cursor`, in a
 /// block of `capacity_bytes`. Any overflow is `Full`.
-/// Assumes `isValidAlignment(alignment)`.
+/// Assumes `alignment` is a power of two.
 pub fn bump(cursor: usize, size: usize, alignment: usize, capacity_bytes: usize) error{Full}!usize {
     const mask = alignment - 1;
     const start = (std.math.add(usize, cursor, mask) catch return error.Full) & ~mask;
@@ -358,13 +374,54 @@ test "allocator(): every alignment from 1 to 16 under the validation wrapper" {
     }
 }
 
-test "allocator(): alignment above 16 and a full arena are OutOfMemory" {
+test "allocator(): meets the contract for alignments up to 64 (std.heap.testAllocatorAligned)" {
+    var arena: Arena = try .create(testing.allocator, 1 << 20);
+    defer arena.deinit();
+    try std.heap.testAllocatorAligned(arena.allocator());
+}
+
+test "allocator(): alignment above 16 aligns the address and counts the padding" {
+    var arena: Arena = try .create(testing.allocator, 1 << 16);
+    defer arena.deinit();
+    var validation = std.mem.validationWrap(arena.allocator());
+    const a = validation.allocator();
+    _ = try a.alloc(u8, 1);
+    inline for (.{ 32, 64, 4096 }) |n| {
+        const before = arena.used();
+        const s = try a.alignedAlloc(u8, comptime .fromByteUnits(n), 3);
+        const start = @intFromPtr(s.ptr) - @intFromPtr(arena.live().ptr);
+        try testing.expect(std.mem.isAligned(@intFromPtr(s.ptr), n));
+        try testing.expect(start >= before);
+        try testing.expectEqual(start + 3, arena.used());
+    }
+    // The SPEC `alloc` still refuses alignment above 16.
+    try testing.expectError(error.InvalidArgument, arena.alloc(1, 32));
+}
+
+test "allocator(): alignment above 16 holds when the block start is aligned to 16 only" {
+    // A block 16 bytes past a 4096 boundary: an aligned offset is then not an
+    // aligned address for any alignment above 16.
+    var buffer: [8192]u8 align(4096) = undefined;
+    var fixed: std.heap.FixedBufferAllocator = .init(buffer[16..]);
+    var arena: Arena = try .create(fixed.allocator(), 4096);
+    defer arena.deinit();
+    try testing.expectEqual(16, @intFromPtr(arena.live().ptr) % 4096);
+    const a = arena.allocator();
+    inline for (.{ 32, 64, 2048 }) |n| {
+        const s = try a.alignedAlloc(u8, comptime .fromByteUnits(n), 1);
+        try testing.expect(std.mem.isAligned(@intFromPtr(s.ptr), n));
+    }
+}
+
+test "allocator(): a request that does not fit is OutOfMemory and changes nothing" {
     var arena: Arena = try .create(testing.allocator, 64);
     defer arena.deinit();
     const a = arena.allocator();
-    try testing.expectError(error.OutOfMemory, a.alignedAlloc(u8, .@"32", 1));
-    try testing.expectError(error.OutOfMemory, a.alloc(u8, 65));
-    try testing.expectEqual(0, arena.used());
+    _ = try a.alloc(u8, 1);
+    // 64 bytes cannot fit after the first byte, wherever the block starts.
+    try testing.expectError(error.OutOfMemory, a.alloc(u8, 64));
+    try testing.expectError(error.OutOfMemory, a.alignedAlloc(u8, comptime .fromByteUnits(32), 64));
+    try testing.expectEqual(1, arena.used());
 }
 
 test "allocator(): free reclaims only the last allocation" {

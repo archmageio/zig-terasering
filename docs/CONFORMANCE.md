@@ -50,7 +50,7 @@ SPEC section 7.1 allows a port to skip a case whose values its argument type can
 
 The test `tests/conformance.zig` fails if a case is skipped that is not in this list, or if a case in this list is not skipped.
 
-Cases that need values above 32 bits run and pass on this 64-bit target: arena sizes 4294967296 and 9007199254740991 (`Full`), pool capacity 4294967296 (`InvalidArgument`, before any memory is requested), and handle index and generation 4294967295. On a target with a 32-bit `usize`, the arena sizes and the pool capacity would be skipped by the same conversion rule; the handle values would still run, because handle fields are `u32` on every target. No 32-bit target has been run.
+Cases that need values above 32 bits run and pass on this 64-bit target: arena sizes 4294967296 and 9007199254740991 (`Full`), pool capacity 4294967296 (`InvalidArgument`, before any memory is requested), and handle index and generation 4294967295. On a target with a 32-bit `usize`, the arena sizes and the pool capacity would be skipped by the same conversion rule; the handle values would still run, because handle fields are `u32` on every target. The section "32-bit target" below shows the measured result.
 
 ## Results: proposed-vectors/ (reported separately)
 
@@ -94,7 +94,29 @@ Every test that allocates uses `std.testing.allocator`, directly or through a wr
 
 | Mode | Unit tests (`src/`) | Conformance | SPEC checks | Examples | Panic runs |
 | :-- | --: | --: | --: | --: | --: |
-| Debug | 39 pass | 8 pass | 5 pass | 4 pass | 4 of 4 |
-| ReleaseSafe | 39 pass | 8 pass | 5 pass | 4 pass | 4 of 4 |
+| Debug | 42 pass | 8 pass | 5 pass | 4 pass | 4 of 4 |
+| ReleaseSafe | 42 pass | 8 pass | 5 pass | 4 pass | 4 of 4 |
 
-Total: 56 tests and 4 panic runs per mode, no leaks reported.
+Total: 59 tests and 4 panic runs per mode, no leaks reported.
+
+## 32-bit target
+
+Measured on 2026-12-14 on the same machine, with Zig 0.17.1. No 32-bit emulator is installed, so the target is `wasm32-wasi` (32-bit `usize`), run under the WASI support of Node.js 24.13.0. Each test file was built with `zig test -target wasm32-wasi --test-no-exec` and each program with `zig build-exe -target wasm32-wasi`, outside `zig build`, because the build cannot run a foreign binary without wasmtime.
+
+| Mode | Unit tests (`src/`) | Conformance | SPEC checks | Examples | Panic runs |
+| :-- | --: | --: | --: | --: | --: |
+| Debug | 42 pass | 8 pass | 5 pass | 4 pass | 4 of 4 |
+| ReleaseSafe | 42 pass | 8 pass | 5 pass | 4 pass | 4 of 4 |
+
+Conformance report on wasm32, ReleaseSafe:
+
+| File | Passed | Skipped | Failed |
+| :-- | --: | --: | --: |
+| `vectors/arena.json` | 13 | 3 | 0 |
+| `vectors/pool.json` | 15 | 2 | 0 |
+| `proposed-vectors/arena-additions.json` | 5 | 3 | 0 |
+| `proposed-vectors/pool-additions.json` | 7 | 2 | 0 |
+
+The extra skips are the values `usize` cannot hold on this target: one arena case with sizes 4294967296 and 9007199254740991, and pool capacity 4294967296. They are skipped by the SPEC 7.1 rule, as predicted above. Handle index and generation 4294967295 run and pass.
+
+WebAssembly has no signals. Each panic program printed its expected `terasering:` message and then stopped with a WebAssembly trap (exit status 134 from the runner script), instead of `SIGABRT`. The runner script is not part of the repository.
