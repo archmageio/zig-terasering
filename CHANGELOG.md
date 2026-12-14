@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- README: installation with `zig fetch --save`, since the repository is now public. Vendoring is no longer needed.
+
 ## [0.3.0] - 2026-12-14
 
 ### Changed
