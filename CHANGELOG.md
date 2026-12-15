@@ -2,7 +2,19 @@
 
 All notable changes to this project are documented in this file. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.1] - 2026-12-15
+
+No change to any SPEC behavior: the same vectors pass and the same three cases are skipped.
+
+### Fixed
+
+- `Arena.create` no longer writes to its block, and `Arena.deinit` no longer writes to it before giving it back. Both used the `std.mem.Allocator` helpers (`alignedAlloc` and `free`), which fill the whole block with undefined bytes in Debug and ReleaseSafe, so every page of the block became resident at creation and was touched again at release, whatever the arena was used for. They now call `rawAlloc` and `rawFree`. Measured on x86_64-linux (Zig 0.17.1, Debug and ReleaseSafe): a 16 MiB arena over `std.heap.page_allocator` had 4096 of its 4096 pages resident right after `create` with 0.3.0, and has 0 with 0.3.1.
+- `Pool(T)` is unchanged: its `create` writes every slot and the free stack, so all its pages are touched in any case.
+
+### Added
+
+- Tests: `create` and `deinit` do not write to the block (any target), and on Linux an untouched 16 MiB block has no resident page right after `create` (checked with `mincore`).
+- docs/CONFORMANCE.md: results on x86_64-linux.
 
 ### Changed
 

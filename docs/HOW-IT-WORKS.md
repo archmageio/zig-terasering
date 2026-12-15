@@ -1,6 +1,6 @@
 # How Terasering works in this port
 
-This page shows how the port turns the Terasering specification into Zig, in diagrams. Each diagram follows the code in `src/` as of release 0.3.0. Results quoted here are Measured and come from [CONFORMANCE.md](CONFORMANCE.md) (Apple M1, Zig 0.17.1).
+This page shows how the port turns the Terasering specification into Zig, in diagrams. Each diagram follows the code in `src/` as of release 0.3.1. Results quoted here are Measured and come from [CONFORMANCE.md](CONFORMANCE.md) (Apple M1, Zig 0.17.1).
 
 ## 1. Overview
 

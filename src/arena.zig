@@ -30,18 +30,30 @@ pub const Arena = struct {
 
     /// Obtains one block of `capacity_bytes` bytes from `gpa`.
     /// The block contents are undefined. Release it with `deinit`.
+    ///
+    /// The block is requested with `rawAlloc` and never written here. The
+    /// `alignedAlloc` of `std.mem.Allocator` would fill it with undefined bytes
+    /// in Debug and ReleaseSafe, which makes every page resident at creation;
+    /// with `rawAlloc`, an allocator that maps pages on first use (as
+    /// `std.heap.page_allocator` does on Linux) backs only the pages the
+    /// arena hands out.
     pub fn create(gpa: Allocator, capacity_bytes: usize) CreateError!Arena {
         if (capacity_bytes == 0) return error.InvalidArgument;
-        const block = try gpa.alignedAlloc(u8, block_alignment, capacity_bytes);
+        const ptr = gpa.rawAlloc(capacity_bytes, block_alignment, @returnAddress()) orelse
+            return error.OutOfMemory;
+        const block: []align(block_alignment.toByteUnits()) u8 = @alignCast(ptr[0..capacity_bytes]);
         return .{ .gpa = gpa, .block = block, .cursor = 0 };
     }
 
     /// Releases the block. A second call, or any use of the arena after this
     /// call, panics with a message that starts with "terasering:" in every
     /// build mode.
+    ///
+    /// The block goes back with `rawFree`, unwritten, for the same reason as
+    /// in `create`: `free` would first fill all of it with undefined bytes.
     pub fn deinit(self: *Arena) void {
         const block = self.block orelse @panic("terasering: double release of Arena");
-        self.gpa.free(block);
+        self.gpa.rawFree(block, block_alignment, @returnAddress());
         self.block = null;
         self.cursor = 0;
     }
@@ -352,6 +364,37 @@ test "3.5 release: deinit frees the block exactly once" {
     arena.deinit();
     try testing.expectEqual(null, arena.block);
     try testing.expectEqual(1, failing.deallocations);
+}
+
+test "3.1 create and 3.5 release do not write to the block" {
+    // The block contents are undefined (SPEC 3.1), so `create` and `deinit`
+    // have no reason to touch them. Writing them would make every page of the
+    // block resident at creation, whatever the caller uses.
+    var buffer: [256]u8 align(16) = undefined;
+    @memset(&buffer, 0x5a);
+    var fixed: std.heap.FixedBufferAllocator = .init(&buffer);
+    var arena: Arena = try .create(fixed.allocator(), 128);
+    for (arena.live()) |b| try testing.expectEqual(0x5a, b);
+    arena.deinit();
+    for (buffer) |b| try testing.expectEqual(0x5a, b);
+}
+
+test "3.1 create: on Linux an untouched block is not resident" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    const page = std.heap.pageSize();
+    const capacity_bytes = 16 * 1024 * 1024;
+    var arena: Arena = try .create(std.heap.page_allocator, capacity_bytes);
+    defer arena.deinit();
+    const block = arena.live();
+    var vec: [capacity_bytes / 4096]u8 = undefined;
+    const pages = std.math.divCeil(usize, block.len, page) catch unreachable;
+    try testing.expect(pages <= vec.len);
+    const base = std.mem.alignBackward(usize, @intFromPtr(block.ptr), page);
+    const rc = std.os.linux.mincore(@ptrFromInt(base), pages * page, &vec);
+    try testing.expectEqual(std.os.linux.E.SUCCESS, std.os.linux.errno(rc));
+    var resident: usize = 0;
+    for (vec[0..pages]) |v| resident += v & 1;
+    try testing.expectEqual(0, resident);
 }
 
 test "allocator(): meets the std.mem.Allocator contract (std.heap.testAllocator)" {
