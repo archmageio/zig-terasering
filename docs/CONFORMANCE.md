@@ -14,7 +14,7 @@ Every result in this file is **measured**, on:
 | Date | 2026-12-14 |
 | Commands | `zig build test`, `zig build test -Doptimize=ReleaseSafe`, `zig build conformance` |
 
-Not measured: any other machine, operating system, target or compiler version. The library has no target-specific code, but no other target has been run.
+The tables below that name no other machine are for release 0.3.0 on this Apple M1. Release 0.3.1 was measured on x86_64-linux; see the section "x86_64-linux (release 0.3.1)" at the end. Not measured: any other machine, operating system, target or compiler version.
 
 ## Vector files
 
@@ -120,3 +120,41 @@ Conformance report on wasm32, ReleaseSafe:
 The extra skips are the values `usize` cannot hold on this target: one arena case with sizes 4294967296 and 9007199254740991, and pool capacity 4294967296. They are skipped by the SPEC 7.1 rule, as predicted above. Handle index and generation 4294967295 run and pass.
 
 WebAssembly has no signals. Each panic program printed its expected `terasering:` message and then stopped with a WebAssembly trap (exit status 134 from the runner script), instead of `SIGABRT`. The runner script is not part of the repository.
+
+## x86_64-linux (release 0.3.1)
+
+| Item | Value |
+| :-- | :-- |
+| Machine | Intel Xeon E5-2630 v4, 6 virtual CPUs, 5.8 GiB, Debian GNU/Linux 13.8, kernel 6.12.118, x86_64-linux |
+| Compiler | Zig 0.17.1, official tarball from ziglang.org (SHA-256 checked against the download index, minisign signature checked) |
+| Build modes | Debug and ReleaseSafe |
+| Date | 2026-12-15 |
+| Commands | `zig build test`, `zig build test -Doptimize=ReleaseSafe`, `zig build conformance` in both modes |
+
+The vector files are the same bytes as above (same SHA-256).
+
+| Mode | Unit tests (`src/`) | Conformance | SPEC checks | Examples | Panic runs |
+| :-- | --: | --: | --: | --: | --: |
+| Debug | 44 pass | 8 pass | 5 pass | 4 pass | 4 of 4 |
+| ReleaseSafe | 44 pass | 8 pass | 5 pass | 4 pass | 4 of 4 |
+
+Total: 61 tests and 4 panic runs per mode, no leaks reported. The two unit tests added in 0.3.1 check that `Arena.create` and `Arena.deinit` do not write to the block, and that on Linux an untouched 16 MiB block over `std.heap.page_allocator` has no resident page right after `create`.
+
+| File | Passed | Skipped | Failed |
+| :-- | --: | --: | --: |
+| `vectors/arena.json` | 14 | 2 | 0 |
+| `vectors/pool.json` | 16 | 1 | 0 |
+| `proposed-vectors/arena-additions.json` | 6 | 2 | 0 |
+| `proposed-vectors/pool-additions.json` | 8 | 1 | 0 |
+
+Same result in Debug and ReleaseSafe. The skipped cases are the three negative-argument cases listed above.
+
+Resident pages of a fresh arena, measured with `mincore` by the Linux test on a 16 MiB block over `std.heap.page_allocator`, in Debug and in ReleaseSafe:
+
+| Release | Resident pages right after `create` |
+| :-- | --: |
+| 0.3.0 | 4096 of 4096 |
+| 0.3.1 | 0 of 4096 |
+
+The 0.3.0 figure comes from running the new test against the 0.3.0 `create`, which fills the block with undefined bytes through `alignedAlloc`.
+

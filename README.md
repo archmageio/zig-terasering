@@ -19,10 +19,10 @@ Zig **0.17.1**. `build.zig.zon` declares `minimum_zig_version = "0.17.1"`, but Z
 
 ## Installation
 
-Add the package to your `build.zig.zon` with `zig fetch`. It records the URL and the hash of release 0.3.0:
+Add the package to your `build.zig.zon` with `zig fetch`. It records the URL and the hash of release 0.3.1:
 
 ```sh
-zig fetch --save git+https://github.com/archmageio/zig-terasering#v0.3.0
+zig fetch --save git+https://github.com/archmageio/zig-terasering#v0.3.1
 ```
 
 Then import the module in your `build.zig`:
@@ -118,7 +118,7 @@ Only `create` takes a `std.mem.Allocator`; `deinit` uses the one `create` stored
 
 The library does **not** provide:
 
-- **Zeroing or initialization of memory.** Arena memory and the values of free pool slots are undefined. Write before you read.
+- **Zeroing or initialization of memory.** Arena memory and the values of free pool slots are undefined. Write before you read. `Arena.create` does not write to its block either, not even the undefined-byte pattern that Debug and ReleaseSafe use elsewhere, so reading arena memory that was never written is not made visible by that pattern. In exchange, on a system that maps pages on first use (Linux with `std.heap.page_allocator`), the part of an arena that was never handed out costs no physical memory.
 - **Destruction of elements.** Pool elements are trivial values and nothing runs when they are freed or reset.
 - **Protection against use of an arena offset or slice after `reset`.** Offsets from `alloc` and slices from `bytes` or `allocator()` stay usable as numbers and pointers after `reset` and then name memory that may be handed out again. This is not detected. (Passing such a slice back to `free` or `resize` of `allocator()` panics only while the slice still lies beyond the cursor. Once new allocations have moved the cursor past it, the call is accepted and can even move the cursor. Reading or writing the slice is never detected.)
 - **Thread safety.** An arena or pool has one owner. Sharing one across threads needs external synchronization.
